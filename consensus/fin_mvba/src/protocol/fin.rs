@@ -17,6 +17,7 @@ impl Context{
         rbc_value: Option<Vec<u8>>,
     ){
         log::info!("Starting FIN MVBA for instance {} in round {} with value {:?}", instance_id, round, rbc_value);
+        let is_local_start = rbc_value.is_some();
         if !self.round_state.contains_key(&instance_id){
             let mvba_round_state = MVBAExecState::new(instance_id);
             self.round_state.insert(instance_id, mvba_round_state);
@@ -37,13 +38,18 @@ impl Context{
             mvba_exec_state.add_mvba_round(mvba_round_state);
         }
 
-        // The coin shares of the instance are set just before its local start.
-        // A round can already have the witnesses or the leader coins of the
-        // other parties: run the coin steps that waited for the shares.
-        let rounds: Vec<usize> = mvba_exec_state.mvbas.keys().copied().collect();
-        for waiting_round in rounds {
-            Box::pin(self.verify_l3_witness_termination(instance_id, waiting_round, None, None)).await;
-            Box::pin(self.start_bba(instance_id, waiting_round)).await;
+        // The local start (the only call with an input value) comes just after
+        // the coin shares of the instance are set. A round can already have the
+        // witnesses or the leader coins of the other parties: run the coin
+        // steps that waited for the shares, once. A later round starts with no
+        // input value, from verify_round_termination; running the steps there
+        // would call verify_round_termination again and start that round again.
+        if is_local_start {
+            let rounds: Vec<usize> = mvba_exec_state.mvbas.keys().copied().collect();
+            for waiting_round in rounds {
+                Box::pin(self.verify_l3_witness_termination(instance_id, waiting_round, None, None)).await;
+                Box::pin(self.start_bba(instance_id, waiting_round)).await;
+            }
         }
 
         let mvba_exec_state = self.round_state.get_mut(&instance_id).unwrap();
