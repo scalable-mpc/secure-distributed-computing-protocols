@@ -37,6 +37,16 @@ impl Context{
             mvba_exec_state.add_mvba_round(mvba_round_state);
         }
 
+        // The coin shares of the instance are set just before its local start.
+        // A round can already have the witnesses or the leader coins of the
+        // other parties: run the coin steps that waited for the shares.
+        let rounds: Vec<usize> = mvba_exec_state.mvbas.keys().copied().collect();
+        for waiting_round in rounds {
+            Box::pin(self.verify_l3_witness_termination(instance_id, waiting_round, None, None)).await;
+            Box::pin(self.start_bba(instance_id, waiting_round)).await;
+        }
+
+        let mvba_exec_state = self.round_state.get_mut(&instance_id).unwrap();
         if mvba_exec_state.inp_value.is_none(){
             log::error!("Did not receive input value for instance {} in round {}. Cannot start MVBA.", instance_id, round);
             return;
@@ -278,7 +288,9 @@ impl Context{
         if mvba_round_state.l3_approved_witnesses.len() >= self.num_nodes - self.num_faults && !mvba_round_state.coin_broadcasted{
             // // Create and broadcast coin message
             if !self.le_coin_shares.contains_key(&instance_id){
-                log::error!("Error in coin tossing: Leader election coin shares not found for instance {}", instance_id);
+                // The instance has not started here yet; start_fin_mvba runs
+                // this check again once the coin shares are set.
+                log::info!("Leader election coin of instance {} waits for the local start of the instance", instance_id);
                 return;
             }
             let instance_coin_shares = self.le_coin_shares.get_mut(&instance_id).unwrap();
@@ -360,43 +372,54 @@ impl Context{
             
             log::info!("Leader elected for instance {} and round {}: {}", instance_id, round, leader_id);
             mvba_round_state.leader_id = Some(leader_id);
-
-            let mut coin_shares_ba = Vec::new();
-            if !self.bba_coin_shares.contains_key(&instance_id){
-                log::error!("Error in coin tossing: BBA coin shares not found for instance {}", instance_id);
-                return;
-            }
-            let coin_shares = self.bba_coin_shares.get(&instance_id).unwrap();
-            // Use deterministic coin indices based on the round so that every party
-            // feeds the same coins into Binary BA. Each round consumes a fresh,
-            // non-overlapping window of COINS_PER_ROUND coins:
-            //   round r -> indices [r*COINS_PER_ROUND, r*COINS_PER_ROUND + COINS_PER_ROUND)
-            const COINS_PER_ROUND: usize = 15;
-            let start_index = round * COINS_PER_ROUND;
-            for offset in 0..COINS_PER_ROUND{
-                let index = start_index + offset;
-                if index >= coin_shares.len(){
-                    log::error!("Error in coin tossing: Not enough BBA coins for instance {} (need index {}, have {})", instance_id, index, coin_shares.len());
-                    return;
-                }
-                coin_shares_ba.push(coin_shares[index].clone());
-            }
-
-            let bin_aa_instance = 100*instance_id + round;
-            if mvba_round_state.l2_approved_rbcs.contains(&leader_id){
-                log::info!("Leader approved for Binary BA in instance {}", instance_id);
-                // Input this to BA
-                // Compile coin shares
-                let _ra_status  = self.ra_aa_req.send((0, 2, bin_aa_instance)).await;
-                let _status = self.bin_aa_req.send((bin_aa_instance, 2, coin_shares_ba)).await;
-            }
-            else{
-                log::info!("Leader not approved for Binary BA in instance {}", instance_id);
-                let _status = self.ra_aa_req.send((0, 0, bin_aa_instance)).await;
-                let _status = self.bin_aa_req.send((bin_aa_instance, 0, coin_shares_ba)).await;
-            }
         }
+        self.start_bba(instance_id, round).await;
         self.verify_round_termination(instance_id, round).await;
+    }
+
+    /// Give this party's input to the Binary BA of `round`, once: when the
+    /// round's leader is elected and the BBA coin shares of the instance are
+    /// set (at its local start). The two can come in either order.
+    pub async fn start_bba(&mut self, instance_id: usize, round: usize){
+        let Some(mvba_round_state) = self.round_state.get_mut(&instance_id).and_then(|state| state.mvbas.get_mut(&round)) else {
+            return;
+        };
+        let Some(leader_id) = mvba_round_state.leader_id else {
+            return;
+        };
+        if mvba_round_state.bba_started{
+            return;
+        }
+        let Some(coin_shares) = self.bba_coin_shares.get(&instance_id) else {
+            log::info!("Binary BA of instance {} and round {} waits for the local start of the instance", instance_id, round);
+            return;
+        };
+        // Use deterministic coin indices based on the round so that every party
+        // feeds the same coins into Binary BA. Each round consumes a fresh,
+        // non-overlapping window of COINS_PER_ROUND coins:
+        //   round r -> indices [r*COINS_PER_ROUND, r*COINS_PER_ROUND + COINS_PER_ROUND)
+        const COINS_PER_ROUND: usize = 15;
+        let start_index = round * COINS_PER_ROUND;
+        if start_index + COINS_PER_ROUND > coin_shares.len(){
+            log::error!("Error in coin tossing: Not enough BBA coins for instance {} (need index {}, have {})", instance_id, start_index + COINS_PER_ROUND - 1, coin_shares.len());
+            return;
+        }
+        let coin_shares_ba: Vec<LargeFieldSer> = coin_shares.range(start_index..start_index + COINS_PER_ROUND).cloned().collect();
+        mvba_round_state.bba_started = true;
+        let leader_approved = mvba_round_state.l2_approved_rbcs.contains(&leader_id);
+
+        let bin_aa_instance = 100*instance_id + round;
+        if leader_approved{
+            log::info!("Leader approved for Binary BA in instance {}", instance_id);
+            // Input this to BA
+            let _ra_status  = self.ra_aa_req.send((0, 2, bin_aa_instance)).await;
+            let _status = self.bin_aa_req.send((bin_aa_instance, 2, coin_shares_ba)).await;
+        }
+        else{
+            log::info!("Leader not approved for Binary BA in instance {}", instance_id);
+            let _status = self.ra_aa_req.send((0, 0, bin_aa_instance)).await;
+            let _status = self.bin_aa_req.send((bin_aa_instance, 0, coin_shares_ba)).await;
+        }
     }
 
     pub async fn process_bba_termination(&mut self, 

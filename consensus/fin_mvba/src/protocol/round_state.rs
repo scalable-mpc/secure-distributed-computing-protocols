@@ -54,6 +54,8 @@ pub struct MVBARoundState{
     pub coin_shares: HashMap<Replica, LargeField>,
     pub coin_value: Option<LargeField>,
     pub leader_id: Option<Replica>,
+    /// True once this party gave its input to the Binary BA of this round.
+    pub bba_started: bool,
 
     pub bba_output: Option<usize>,
 
@@ -80,6 +82,7 @@ impl MVBARoundState{
             coin_shares: HashMap::new(),
             coin_value: None,
             leader_id: None,
+            bba_started: false,
 
             bba_output: None,
 
