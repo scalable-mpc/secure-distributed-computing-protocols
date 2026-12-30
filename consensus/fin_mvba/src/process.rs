@@ -26,13 +26,16 @@ impl Context{
         log::debug!("Received protocol msg: {:?}",wrapper_msg);
         let msg = Arc::new(wrapper_msg.clone());
         if self.check_proposal(msg){
+            // The MAC proves the sender of the message, not the sender that the
+            // message names.
+            let sender = wrapper_msg.sender;
             match wrapper_msg.clone().protmsg {
                 
-                ProtMsg::LeaderCoin(instance_id,round, coin_share, share_sender) =>{
-                    self.process_incoming_leader_coin(instance_id, round, coin_share, share_sender).await;
+                ProtMsg::LeaderCoin(instance_id,round, coin_share, _) =>{
+                    self.process_incoming_leader_coin(instance_id, round, coin_share, sender).await;
                 },
-                ProtMsg::L3Witness(instance_id, round, witnesses, share_sender) => {
-                    self.process_incoming_l3_witness(instance_id, round, witnesses, share_sender).await;
+                ProtMsg::L3Witness(instance_id, round, witnesses, _) => {
+                    self.process_incoming_l3_witness(instance_id, round, witnesses, sender).await;
                 },
             }
         }

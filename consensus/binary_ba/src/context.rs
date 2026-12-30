@@ -48,6 +48,8 @@ pub struct Context {
     pub round_state: HashMap<usize,(HashMap<usize,RoundStateBin>, HashSet<usize>)>,
     pub coin_shares: HashMap<usize, VecDeque<LargeFieldSer>>,
     pub terminated_rounds: HashSet<usize>,
+    /// For each instance, the value that each party decided (this party too).
+    pub decisions: HashMap<usize, HashMap<Replica, Val>>,
 
     /// Input and output request channels
     /// First: Instance id, Second: Number of secrets, Third: Reconstruction to all or none, Fourth: Request for reconstruction/sharing, Fifth: Reconstruction ID
@@ -105,6 +107,7 @@ impl Context {
                 
                 round_state: HashMap::default(),
                 terminated_rounds: HashSet::default(),
+                decisions: HashMap::default(),
                 coin_shares: HashMap::default(),
 
                 inp_bin_ba_requests: input_reqs,
@@ -170,6 +173,7 @@ impl Context {
                     // Save coins first
                     self.coin_shares.insert(req_msg.0, VecDeque::from(req_msg.2.clone()));
                     self.start_baa(req_msg.0, 0, req_msg.1, false).await;
+                    self.send_waiting_coins(req_msg.0).await;
                 },
             };
         }
