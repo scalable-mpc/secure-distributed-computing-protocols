@@ -170,6 +170,7 @@ impl Context {
                     // Save coins first
                     self.coin_shares.insert(req_msg.0, VecDeque::from(req_msg.2.clone()));
                     self.start_baa(req_msg.0, 0, req_msg.1, false).await;
+                    self.send_waiting_coins(req_msg.0).await;
                 },
             };
         }

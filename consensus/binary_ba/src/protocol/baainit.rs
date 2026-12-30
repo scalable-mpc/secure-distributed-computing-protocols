@@ -303,6 +303,37 @@ impl Context{
         }
     }
 
+    /// Send the coin shares that waited for the local start of `instance_id`.
+    /// The votes of the other parties can complete a round before this party
+    /// has its coin shares. The ECHO handlers then send no share. If no vote
+    /// arrives after the local start, nothing makes them try again, and the
+    /// round would never end here.
+    pub async fn send_waiting_coins(&mut self, instance_id: usize){
+        let Some((rounds, terminated)) = self.round_state.get(&instance_id) else {
+            return;
+        };
+        let mut waiting: Vec<usize> = rounds.iter()
+            .filter(|(baa_round, state)| !terminated.contains(baa_round) && state.termval.is_some() && !state.contains_coin(self.myid))
+            .map(|(baa_round, _)| *baa_round)
+            .collect();
+        waiting.sort();
+        for baa_round in waiting{
+            let Some(coin_share) = self.coin_shares.get(&instance_id).and_then(|shares| shares.get(baa_round)).cloned() else {
+                log::error!("Coins unavailable, abandoning BBA round {} for instance {}", baa_round, instance_id);
+                return;
+            };
+            log::info!("Sending the waiting coin share for lround {}, bround {}", instance_id, baa_round);
+            self.broadcast(ProtMsg::BBACoin(instance_id, baa_round, coin_share, self.myid)).await;
+            let (rounds, terminated) = self.round_state.get_mut(&instance_id).unwrap();
+            let round_state = rounds.get_mut(&baa_round).unwrap();
+            round_state.add_partial_coin(self.myid, LargeField::from_bytes_be(&coin_share).unwrap());
+            if let Some((terminate, value)) = round_state.aggregate_p_coins(){
+                terminated.insert(baa_round);
+                self.start_baa(instance_id, baa_round + 1, value, terminate).await;
+            }
+        }
+    }
+
     pub async fn start_baa(self: &mut Context,instance_id:usize, baa_round:usize, term_val: Val, terminate: bool){
         if self.terminated_rounds.contains(&instance_id){
             return;
