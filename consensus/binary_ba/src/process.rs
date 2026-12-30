@@ -26,17 +26,20 @@ impl Context{
         log::debug!("Received protocol msg: {:?}",wrapper_msg);
         let msg = Arc::new(wrapper_msg.clone());
         if self.check_proposal(msg){
+            // The MAC proves the sender of the message, not the sender that a
+            // vote names.
+            let sender = wrapper_msg.sender;
             match wrapper_msg.clone().protmsg {
-                ProtMsg::FinBinAAEcho(val, echo_sender, leader_round,baa_round) =>{
-                    self.process_baa_echo(val, echo_sender, leader_round,baa_round).await;
+                ProtMsg::FinBinAAEcho(val, _, leader_round,baa_round) =>{
+                    self.process_baa_echo(val, sender, leader_round,baa_round).await;
                 },
-                ProtMsg::FinBinAAEcho2(val, echo_sender, leader_round,baa_round) =>{
-                    self.process_baa_echo2(val, echo_sender, leader_round,baa_round).await;
+                ProtMsg::FinBinAAEcho2(val, _, leader_round,baa_round) =>{
+                    self.process_baa_echo2(val, sender, leader_round,baa_round).await;
                 },
-                ProtMsg::FinBinAAEcho3(val, echo_sender, leader_round,baa_round) =>{
-                    self.process_baa_echo3(val, echo_sender, leader_round,baa_round).await;
+                ProtMsg::FinBinAAEcho3(val, _, leader_round,baa_round) =>{
+                    self.process_baa_echo3(val, sender, leader_round,baa_round).await;
                 },
-                ProtMsg::BBACoin(leader_round,baa_round, signature, sender) =>{
+                ProtMsg::BBACoin(leader_round,baa_round, signature, _) =>{
                     self.process_coin_share(signature, sender, leader_round,baa_round).await;
                 }
             }
