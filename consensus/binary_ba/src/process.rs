@@ -41,6 +41,9 @@ impl Context{
                 },
                 ProtMsg::BBACoin(leader_round,baa_round, signature, _) =>{
                     self.process_coin_share(signature, sender, leader_round,baa_round).await;
+                },
+                ProtMsg::Decided(val, instance_id) =>{
+                    self.process_decided(val, sender, instance_id).await;
                 }
             }
         }

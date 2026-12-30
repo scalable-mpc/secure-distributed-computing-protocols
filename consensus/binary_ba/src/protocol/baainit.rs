@@ -338,19 +338,50 @@ impl Context{
         if self.terminated_rounds.contains(&instance_id){
             return;
         }
-        if !terminate{
-            log::info!("Received request to start new round instance_id {} bround {}",instance_id,baa_round);
-            // Restart next round with updated value
-            self.broadcast(ProtMsg::FinBinAAEcho(term_val, self.myid, instance_id,baa_round)).await;
+        if terminate{
+            self.decide(instance_id, term_val).await;
         }
-        else {
-            // Find target proposal that was elected
+        // A party that decided continues: the parties that did not decide in
+        // the same round need its votes to end the next one.
+        log::info!("Received request to start new round instance_id {} bround {}",instance_id,baa_round);
+        self.broadcast(ProtMsg::FinBinAAEcho(term_val, self.myid, instance_id,baa_round)).await;
+    }
+
+    /// Give the value of `instance_id` to the parent process and tell the other
+    /// parties, once.
+    async fn decide(&mut self, instance_id: usize, value: Val){
+        let decisions = self.decisions.entry(instance_id).or_default();
+        if decisions.contains_key(&self.myid){
+            return;
+        }
+        decisions.insert(self.myid, value);
+        log::info!("Decided value {} for instance {}", value, instance_id);
+        self.broadcast(ProtMsg::Decided(value, instance_id)).await;
+        if self.out_bin_ba_values.send((instance_id, value)).await.is_err(){
+            log::error!("Failed to send BAA value for instance {}",instance_id);
+        }
+    }
+
+    /// `t + 1` parties that decided `value` include an honest one, so the value
+    /// is the decision. `n - t` include `t + 1` honest ones, whose messages make
+    /// each honest party decide: the instance needs no more votes.
+    pub async fn process_decided(&mut self, value: Val, sender: Replica, instance_id: usize){
+        if self.terminated_rounds.contains(&instance_id){
+            return;
+        }
+        let decisions = self.decisions.entry(instance_id).or_default();
+        // The own decision is already saved by `decide`.
+        if sender != self.myid{
+            // Keep the first value of each party: a corrupt party counts once.
+            decisions.entry(sender).or_insert(value);
+        }
+        let count_equal_decisions = |decisions: &HashMap<Replica, Val>| decisions.values().filter(|decided| **decided == value).count();
+        if count_equal_decisions(decisions) > self.num_faults{
+            self.decide(instance_id, value).await;
+        }
+        if count_equal_decisions(&self.decisions[&instance_id]) >= self.num_nodes - self.num_faults{
             self.terminated_rounds.insert(instance_id);
-            log::info!("Terminating BAA round {} for instance {}, broadcasting value {:?}",baa_round,instance_id,term_val);
-            let _status = self.out_bin_ba_values.send((instance_id, term_val)).await;
-            if _status.is_err(){
-                log::error!("Failed to send BAA value for instance {}",instance_id);
-            }
+            self.round_state.remove(&instance_id);
         }
     }
 }

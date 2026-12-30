@@ -13,7 +13,10 @@ pub enum ProtMsg{
     FinBinAAEcho3(Val,Replica,usize,usize),
     
     // Leader Round, BBA number, Signature, Sender
-    BBACoin(usize,usize,LargeFieldSer,Replica)
+    BBACoin(usize,usize,LargeFieldSer,Replica),
+
+    // The value that the sender decided, and the instance
+    Decided(Val,usize)
 }
 
 use futures_util::SinkExt;
