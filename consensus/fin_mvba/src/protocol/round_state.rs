@@ -10,6 +10,8 @@ pub struct MVBAExecState{
 
     pub mvbas: HashMap<usize, MVBARoundState>,
     pub terminated_mvbas: HashSet<usize>,
+    /// The rounds in which this party broadcast its input value.
+    pub started_rounds: HashSet<usize>,
 
     // Leader's output
     pub output: Option<Vec<u8>>,
@@ -22,6 +24,7 @@ impl MVBAExecState {
             inp_value: None, 
             mvbas: HashMap::new(),
             terminated_mvbas: HashSet::new(),
+            started_rounds: HashSet::new(),
 
             output: None,
         }

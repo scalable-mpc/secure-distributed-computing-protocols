@@ -31,7 +31,7 @@ impl Context{
         if !mvba_exec_state.mvbas.contains_key(&round){
             let mvba_round_state = MVBARoundState::new(
                 instance_id,
-                1,
+                round,
                 self.num_faults,
                 self.num_nodes
             );
@@ -54,7 +54,11 @@ impl Context{
 
         let mvba_exec_state = self.round_state.get_mut(&instance_id).unwrap();
         if mvba_exec_state.inp_value.is_none(){
-            log::error!("Did not receive input value for instance {} in round {}. Cannot start MVBA.", instance_id, round);
+            log::info!("Round {} of instance {} waits for the local start of the instance", round, instance_id);
+            return;
+        }
+        // Each event of a finished round comes here for the next round.
+        if !mvba_exec_state.started_rounds.insert(round){
             return;
         }
 
